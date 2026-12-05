@@ -2,7 +2,7 @@ import { config } from '../config.js';
 import { ApiClient } from '../lib/api.js';
 import { connectSocket } from '../lib/socket.js';
 
-const ROLE_LABEL = { comandante: 'Comandante', motorista: 'Motorista', cpu: 'CPU' };
+const ROLE_LABEL = { comandante: 'Comandante', motorista: 'Motorista', patrulheiro: 'Patrulheiro', cpu: 'CPU' };
 
 /** One simulated person: own login, cookie session and real-time connection. */
 export class Officer {

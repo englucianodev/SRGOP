@@ -7,7 +7,7 @@ import { PrepProgress } from '../lib/progress.js';
 import { settingsWithCrimeTypes } from '../domain/crimes.js';
 
 // Creates (idempotently) what the simulation needs in the published system:
-// one vehicle + one crew "SIM <city>" per city, 6 Praças per city and 3 Oficiais.
+// one vehicle + one crew "SIM <city>" per city, 9 Praças per city (3 teams of 3) and 3 Oficiais.
 requireRuntimeConfig();
 if (!config.adminEmail || !config.adminPassword) {
   console.error('Defina SIM_ADMIN_EMAIL e SIM_ADMIN_PASSWORD (conta Administrativo) no .env.');
@@ -86,7 +86,7 @@ try {
   progress.finish();
   console.log(`\nPronto: ${active.length} cidades. Criados agora: ${created.vehicles} viaturas, ${created.crews} guarnições, ${created.users} contas; ${created.renamed} conta(s) com nome/patente atualizados.`);
   console.log(`Efetivo (nomes e patentes): ${config.dataDir}/efetivo.json`);
-  console.log(`Contas: ${active.length * 6} praças + 3 oficiais, todas @${config.emailDomain}, senha = SIM_PASSWORD.`);
+  console.log(`Contas: ${active.reduce((n, city) => n + crewAccounts(city).length, 0)} praças + ${officerAccounts().length} oficiais, todas @${config.emailDomain}, senha = SIM_PASSWORD.`);
   console.log('Próximo passo: npm run verificar');
 } catch (error) {
   progress.finish(error);

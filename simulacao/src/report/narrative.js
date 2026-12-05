@@ -76,7 +76,7 @@ function ruleBased(f) {
 }
 
 const prompt = (f) => `Você é analista de qualidade de software e escreve para o comando do 18º BPM (PMMA) e a equipe técnica do SRGOP.
-A partir dos dados abaixo, de um teste contínuo com policiais SIMULADOS (comandante, motorista e oficial do CPU),
+A partir dos dados abaixo, de um teste contínuo com policiais SIMULADOS (comandante, motorista, patrulheiro e oficial do CPU),
 escreva em português do Brasil, em Markdown, com exatamente estas seções:
 ## Resumo executivo (1 parágrafo, com números)
 ## Problemas enfrentados pelos colaboradores (agrupe por perfil: Comandante, Motorista, CPU; diga o impacto no serviço)

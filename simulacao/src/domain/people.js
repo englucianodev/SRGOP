@@ -30,7 +30,7 @@ const pickFrom = (list, random) => list[Math.floor(random() * list.length)];
 
 function rankFor(duty, random) {
   if (duty === 'comandante') return pickFrom(COMMANDER_RANKS, random);
-  if (duty === 'motorista') return pickFrom(DRIVER_RANKS, random);
+  if (duty === 'motorista' || duty === 'patrulheiro') return pickFrom(DRIVER_RANKS, random);
   return CPU_RANK;
 }
 

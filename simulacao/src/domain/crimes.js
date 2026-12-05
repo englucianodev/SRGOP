@@ -69,7 +69,8 @@ export const CATEGORIES = Object.freeze({
     weight: 0.05,
     // Several registered types may describe it (porte, posse...): they all share this weight.
     shareMatches: true,
-    match: (n) => has(n, 'porte ilegal de arma de fogo', 'posse de arma de fogo'),
+    match: (n) =>
+      has(n, 'apreensao de arma de fogo', 'porte ilegal de arma de fogo', 'posse de arma de fogo', 'posse irregular de arma de fogo'),
     priority: { Alta: 0.5, Média: 0.4, Baixa: 0.1 },
     duration: [3, 5],
     results: (rng) => ({
