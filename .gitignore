@@ -12,3 +12,8 @@ coverage/
 e2e/report/
 e2e/results/
 e2e/.web/
+
+# VPS (deploy/): build do frontend, backups do banco e configuração do simulador
+deploy/www/
+deploy/backups/
+deploy/simulacao.env

@@ -1,0 +1,108 @@
+# SRGOP completo numa VPS: banco, API, frontend (Caddy com HTTPS), backup diário e simulador.
+# Passo a passo em deploy/README.md. Rodar sempre de dentro da pasta deploy/.
+#
+#   docker compose up -d                                  # sistema (sem o simulador)
+#   docker compose --profile simulacao up -d simulador    # inicia a simulação
+
+x-logs: &logs
+  driver: json-file
+  options:
+    max-size: 20m
+    max-file: "5"
+
+services:
+  mongo:
+    image: mongo:8.0
+    # Replica set de um nó: o backend usa transações. Cache limitado para sobrar RAM ao simulador.
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--wiredTigerCacheSizeGB", "${MONGO_CACHE_GB:-1}"]
+    restart: unless-stopped
+    volumes: ["mongo_data:/data/db"]
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'try { rs.status().ok } catch (e) { rs.initiate({_id: \"rs0\", members: [{_id: 0, host: \"mongo:27017\"}] }).ok }' | grep 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 20s
+    logging: *logs
+
+  api:
+    build: ../backend
+    restart: unless-stopped
+    depends_on:
+      mongo: { condition: service_healthy }
+    environment:
+      NODE_ENV: production
+      PORT: "5000"
+      TZ: America/Fortaleza
+      MONGO_URI: mongodb://mongo:27017/srgop?replicaSet=rs0
+      JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET no .env}
+      CLIENT_URL: https://${DOMAIN:?defina DOMAIN no .env}
+      COOKIE_SAME_SITE: lax
+      SIMULATION_BYPASS_TOKEN: ${SIMULATION_BYPASS_TOKEN:-}
+      SEED_PASSWORD: ${SEED_PASSWORD:-}
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-SRGOP}
+    logging: *logs
+
+  caddy:
+    image: caddy:2.8
+    restart: unless-stopped
+    depends_on: [api]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./www:/srv:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging: *logs
+
+  # Cópia diária do banco em deploy/backups (guarda os últimos 10 dias).
+  backup:
+    image: mongo:8.0
+    restart: unless-stopped
+    depends_on:
+      mongo: { condition: service_healthy }
+    environment:
+      TZ: America/Fortaleza
+    volumes: ["./backups:/backups"]
+    entrypoint:
+      - sh
+      - -c
+      - |
+        while true; do
+          mongodump --uri='mongodb://mongo:27017/srgop?replicaSet=rs0' --gzip --archive=/backups/srgop-$$(date +%F-%H%M).gz \
+            && echo "backup ok $$(date)" || echo "backup FALHOU $$(date)"
+          find /backups -name 'srgop-*.gz' -mtime +10 -delete
+          sleep 86400
+        done
+    logging: *logs
+
+  simulador:
+    build: ../simulacao
+    profiles: ["simulacao"]
+    restart: unless-stopped
+    init: true
+    depends_on: [api, caddy]
+    env_file: simulacao.env
+    environment:
+      TZ: America/Fortaleza
+      SRGOP_API_URL: https://${DOMAIN}
+      SRGOP_WEB_URL: https://${DOMAIN}
+      SIMULATION_BYPASS_TOKEN: ${SIMULATION_BYPASS_TOKEN:?defina SIMULATION_BYPASS_TOKEN no .env}
+      MONGO_URI: mongodb://mongo:27017/srgop?replicaSet=rs0
+    # O domínio aponta para esta mesma máquina: vai direto ao Caddy, sem sair para a internet.
+    extra_hosts: ["${DOMAIN}:host-gateway"]
+    volumes:
+      - ../simulacao/dados:/app/dados
+      - ../simulacao/config:/app/config:ro
+    shm_size: 1gb
+    mem_limit: ${SIM_MEM_LIMIT:-4g}
+    logging: *logs
+
+volumes:
+  mongo_data:
+  caddy_data:
+  caddy_config:
