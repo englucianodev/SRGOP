@@ -1,6 +1,7 @@
 import { between, chance, intBetween, minutes } from '../lib/random.js';
 import { config } from '../config.js';
 import { ATTENDANCE_MAX_MS } from '../domain/timing.js';
+import { supportTravelMs } from './support.js';
 
 const REJECT_REASONS = [
   'Guarnição em deslocamento para outra demanda; solicita redistribuição.',
@@ -8,6 +9,8 @@ const REJECT_REASONS = [
 ];
 const SUPPORT_REASON = 'Solicita apoio para isolamento do local e controle da situação.';
 const MAX_CLOSE_ATTEMPTS = 3;
+const SUPPORT_AUTHORIZE_MS = minutes(1); // CPU scan + reaction until the support leaves
+const SUPPORT_ON_SCENE_MS = minutes(1);
 /**
  * Closing form. With `details`, anyone detained is taken to the city's police station and seizures
  * are sent; without it only the fields every published backend version accepts are sent.
@@ -93,11 +96,15 @@ export async function evaluateDispatch(team, occurrenceId, now) {
   startAttendance(team, occurrence, scenario, 'despacho', now);
 }
 
-async function requestSupport(team, attendance) {
+async function requestSupport(team, attendance, now) {
   attendance.supportAsked = true;
   const target = team.engine.supportCandidate(team);
   if (!target) return;
   await team.commander.api.post(`/attendances/${attendance.id}/support`, { targetCrew: target.crewId, reason: SUPPORT_REASON });
+  // Waits for the support to arrive and work on scene, still within the 5 min cap.
+  const scene = { latitude: attendance.scenario.latitude ?? team.city.latitude, longitude: attendance.scenario.longitude ?? team.city.longitude };
+  const arrival = now + SUPPORT_AUTHORIZE_MS + supportTravelMs(target.position ?? target.city, scene);
+  attendance.dueAt = Math.min(Math.max(attendance.dueAt, arrival + SUPPORT_ON_SCENE_MS), attendance.startedAt + ATTENDANCE_MAX_MS);
   team.engine.state.trackOccurrence(attendance.id, { supportFrom: target.city.name });
   team.collector.flow('apoio.solicitado', `Pediu apoio à guarnição de ${target.city.name} em ${attendance.protocol}.`, team.commander.context, { protocol: attendance.protocol });
 }
@@ -134,7 +141,7 @@ export async function progressAttendance(team, now) {
     attendance.notesDone++;
     return;
   }
-  if (wantsSupport && !attendance.supportAsked && elapsed >= 0.25 * durationMs) return requestSupport(team, attendance);
+  if (wantsSupport && !attendance.supportAsked && elapsed >= 0.25 * durationMs) return requestSupport(team, attendance, now);
 }
 
 /** Used when the wrap-up time limit runs out: closes whatever is still open, once, without retries. */

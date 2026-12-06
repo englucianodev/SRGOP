@@ -18,31 +18,31 @@ export const reloadPeople = () => {
   people = null;
 };
 
-/** Commander and driver of each of the three teams (A, B, C) of a city. */
+/** Members of each team, in the order they enter service (the driver receives the vehicle first). */
+const CREW_SEATS = Object.freeze([
+  { duty: 'comandante', code: 'cmt', label: 'Cmt', rank: '3º Sargento' },
+  { duty: 'motorista', code: 'mot', label: 'Mot', rank: 'Soldado' },
+  { duty: 'patrulheiro', code: 'ptr', label: 'Ptr', rank: 'Soldado' },
+]);
+export const CREW_DUTIES = Object.freeze(CREW_SEATS.map((s) => s.duty));
+
+/** Commander, driver and patrol officer of each of the three teams (A, B, C) of a city. */
 export function crewAccounts(city) {
   const base = slug(city.name);
   return baseCrewAccounts(base, city).map(withPerson);
 }
 
 const baseCrewAccounts = (base, city) =>
-  TEAMS.flatMap((team) => [
-    {
-      email: `sim.${base}.${team.toLowerCase()}.cmt@${config.emailDomain}`,
-      name: `SIM Cmt ${team} ${city.name}`,
-      rank: '3º Sargento',
+  TEAMS.flatMap((team) =>
+    CREW_SEATS.map((seat) => ({
+      email: `sim.${base}.${team.toLowerCase()}.${seat.code}@${config.emailDomain}`,
+      name: `SIM ${seat.label} ${team} ${city.name}`,
+      rank: seat.rank,
       role: 'Praça',
-      duty: 'comandante',
+      duty: seat.duty,
       team,
-    },
-    {
-      email: `sim.${base}.${team.toLowerCase()}.mot@${config.emailDomain}`,
-      name: `SIM Mot ${team} ${city.name}`,
-      rank: 'Soldado',
-      role: 'Praça',
-      duty: 'motorista',
-      team,
-    },
-  ]);
+    })),
+  );
 
 export const officerAccounts = () =>
   Array.from({ length: OFFICER_COUNT }, (_, i) => withPerson({

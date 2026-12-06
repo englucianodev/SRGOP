@@ -5,6 +5,7 @@ import { buildChecklist, shiftDistance } from '../domain/checklist.js';
 import { between, intBetween, minutes } from '../lib/random.js';
 import { registerOccurrence, evaluateDispatch, progressAttendance, reconcileAttendance, closeAttendanceNow } from './attendance.js';
 import { responseDelayMs } from '../domain/timing.js';
+import { startSupport, progressSupport, supportPosition, supportBusy } from './support.js';
 
 const RETRY_MS = minutes(2);
 const LATE_ENTRY_MS = minutes(40);
@@ -13,8 +14,9 @@ const EXPIRED_TITLE = 'Turno encerrado';
 const memberIds = (crew) => (crew?.members ?? []).map((m) => String(m._id ?? m));
 
 /**
- * One team (commander + driver) of a city's crew during its 24 h shift: entry with the
- * vehicle checklist, routine (GPS, activity, reads), occurrences and the hand-over at 8 h.
+ * One team (commander + driver + patrol officer) of a city's crew during its 24 h shift: entry
+ * with the vehicle checklist, routine (GPS, activity, reads), occurrences and the hand-over at 8 h.
+ * The commander acts for the team; the patrol officer is optional, so older rosters still run.
  */
 export class CrewTeam extends Actor {
   constructor({ engine, city, crewId, vehicleId, team, accounts, enterAt }) {
@@ -23,6 +25,10 @@ export class CrewTeam extends Actor {
     const options = { collector: engine.collector, cityName: city.name };
     this.commander = new Officer(accounts.find((a) => a.duty === 'comandante'), options);
     this.driver = new Officer(accounts.find((a) => a.duty === 'motorista'), options);
+    const patrolAccount = accounts.find((a) => a.duty === 'patrulheiro');
+    this.patrol = patrolAccount ? new Officer(patrolAccount, options) : null;
+    this.members = [this.commander, this.driver, this.patrol].filter(Boolean);
+    this.onBoard = new Set(); // ids already in the crew on the server (driver joins first)
     this.phase = 'entrando';
     this.stage = 'login';
     this.retryAt = enterAt;
@@ -30,30 +36,41 @@ export class CrewTeam extends Actor {
     this.dutySince = enterAt; // when the team actually entered service (set in onDuty)
     this.warned = new Set();
     this.attendance = null;
+    this.support = null; // trip to another city's occurrence (see support.js)
     this.position = { latitude: city.latitude, longitude: city.longitude };
     this.next = { gps: 0, ping: 0, read: 0 };
     this.seenDispatches = new Set();
     this.expiredSeen = new Set();
     const onDispatch = (payload) => this.dispatchSeen(String(payload?.occurrenceId), payload?.kind, 'tempo-real');
-    this.commander.on('dispatch:new', onDispatch);
-    this.driver.on('dispatch:new', onDispatch);
+    for (const officer of this.members) officer.on('dispatch:new', onDispatch);
   }
 
   get label() {
     return `${this.city.name}/${this.team}`;
   }
 
-  /** Free to take a new occurrence right now. */
-  get available() {
-    return this.phase === 'em-servico' && !this.attendance;
+  /** Who joins after the driver has received the vehicle. */
+  get boarders() {
+    return [this.commander, this.patrol].filter(Boolean);
   }
 
+  /** Free to take a new occurrence right now. */
+  get available() {
+    return this.phase === 'em-servico' && !this.attendance && !supportBusy(this);
+  }
+
+  /**
+   * A dispatch is evaluated once per sighting. When the evaluation ends (rejected, busy, not for
+   * this crew) the id is released, so a new dispatch of the same occurrence is seen again.
+   */
   dispatchSeen(occurrenceId, kind, via) {
-    if (!occurrenceId || this.seenDispatches.has(occurrenceId)) return;
-    this.seenDispatches.add(occurrenceId);
+    const key = kind === 'apoio' ? `apoio:${occurrenceId}` : occurrenceId;
+    if (!occurrenceId || this.seenDispatches.has(key)) return;
+    this.seenDispatches.add(key);
     this.engine.watch.noteDispatchReceived(occurrenceId, via);
     if (kind === 'apoio') {
       this.collector.flow('apoio.recebido', 'Recebeu aviso de apoio autorizado.', this.commander.context, { occurrenceId });
+      this.enqueue({ at: Date.now() + responseDelayMs(), kind: 'iniciar-apoio', occurrenceId });
       return;
     }
     this.enqueue({ at: Date.now() + responseDelayMs(), kind: 'avaliar-despacho', occurrenceId });
@@ -68,22 +85,28 @@ export class CrewTeam extends Actor {
       await this.routine(now);
       await this.attend(now);
     }
-    if (this.phase === 'saindo' && !this.attendance) await this.leaveStep(now);
+    if (this.phase === 'saindo' && !this.attendance && !supportBusy(this)) await this.leaveStep(now);
   }
 
   async runTask(task, now) {
+    let retried = false;
     try {
       if (task.kind === 'registrar') await registerOccurrence(this, task, now);
       if (task.kind === 'avaliar-despacho') await evaluateDispatch(this, task.occurrenceId, now);
+      if (task.kind === 'iniciar-apoio') startSupport(this, await this.commander.api.get(`/occurrences/${task.occurrenceId}`), now);
     } catch (error) {
-      if (await this.commander.recover(error)) this.enqueue({ ...task, at: now + minutes(1) });
+      retried = await this.commander.recover(error).catch(() => false);
+      if (retried) this.enqueue({ ...task, at: now + minutes(1) });
       else this.unexpected(error, this.commander.context);
+    } finally {
+      if (task.kind === 'avaliar-despacho' && !retried) this.seenDispatches.delete(task.occurrenceId);
     }
   }
 
   async attend(now) {
     try {
       await progressAttendance(this, now);
+      await progressSupport(this, now);
     } catch (error) {
       if (!(await this.commander.recover(error))) this.unexpected(error, this.commander.context);
     }
@@ -96,12 +119,12 @@ export class CrewTeam extends Actor {
     try {
       if (this.stage === 'login') {
         await this.driver.login();
-        await this.commander.login();
+        for (const officer of this.boarders) await officer.login();
         this.stage = 'liberacao';
       }
       if (this.stage === 'liberacao') await this.waitForCrew(now);
       if (this.stage === 'recebimento') await this.receiveVehicle(now);
-      if (this.stage === 'ingresso') await this.commanderJoins(now);
+      if (this.stage === 'ingresso') await this.crewJoins(now);
     } catch (error) {
       if (!(await this.driver.recover(error))) this.unexpected(error, this.driver.context);
     }
@@ -118,7 +141,8 @@ export class CrewTeam extends Actor {
     if (!crew) throw new Error(`Guarnição ${this.crewId} não encontrada (rode o seed).`);
     const members = memberIds(crew);
     if (members.includes(String(this.driver.id))) {
-      this.stage = members.includes(String(this.commander.id)) ? 'pronto' : 'ingresso';
+      this.onBoard = new Set(members);
+      this.stage = this.boarders.every((o) => members.includes(String(o.id))) ? 'pronto' : 'ingresso';
       if (this.stage === 'pronto') return this.onDuty(now, 'retomado');
       return;
     }
@@ -150,13 +174,29 @@ export class CrewTeam extends Actor {
       return;
     }
     this.collector.flow('checklist.recebimento', `Recebeu a viatura com checklist (${mileage} km).`, this.driver.context, { km: mileage });
+    this.onBoard = new Set([String(this.driver.id)]);
     this.stage = 'ingresso';
-    await this.commanderJoins(now);
+    await this.crewJoins(now);
   }
 
-  async commanderJoins(now) {
-    await this.commander.api.post(`/crews/${this.crewId}/join`, { driver: false });
-    this.onDuty(now, 'normal');
+  /** Commander, then patrol officer, join the crew the driver opened; a retry skips who is in. */
+  async crewJoins(now) {
+    for (const officer of this.boarders) {
+      if (this.onBoard.has(String(officer.id))) continue;
+      await this.joinAs(officer);
+      this.onBoard.add(String(officer.id));
+    }
+    await this.onDuty(now, 'normal');
+  }
+
+  async joinAs(officer) {
+    const join = () => officer.api.post(`/crews/${this.crewId}/join`, { driver: false });
+    try {
+      await join();
+    } catch (error) {
+      if (!(await officer.recover(error))) throw error;
+      await join();
+    }
   }
 
   async onDuty(now, mode) {
@@ -177,7 +217,7 @@ export class CrewTeam extends Actor {
     }
     if (now >= this.next.ping) {
       this.next.ping = now + minutes(between(4, 5));
-      tasks.push([this.commander, this.commander.ping()], [this.driver, this.driver.ping()]);
+      tasks.push(...this.members.map((officer) => [officer, officer.ping()]));
     }
     if (now >= this.next.read) {
       this.next.read = now + minutes(between(3, 6));
@@ -188,9 +228,10 @@ export class CrewTeam extends Actor {
       if (result.status === 'rejected') await tasks[index][0].recover(result.reason).catch(() => {});
   }
 
-  async sendGps() {
-    const anchor = this.attendance?.scenario ?? this.city;
-    const drift = this.attendance ? 0.0008 : 0.004;
+  async sendGps(now = Date.now()) {
+    const onRoad = !this.attendance && this.support;
+    const anchor = this.attendance?.scenario ?? (onRoad ? supportPosition(this.support, now) : this.city);
+    const drift = this.attendance ? 0.0008 : onRoad ? 0.0002 : 0.004;
     this.position = {
       latitude: Number((anchor.latitude + between(-drift, drift)).toFixed(6)),
       longitude: Number((anchor.longitude + between(-drift, drift)).toFixed(6)),
@@ -203,6 +244,10 @@ export class CrewTeam extends Actor {
   async readScreens(now = Date.now()) {
     const [open, notifications] = await Promise.all([this.commander.api.get('/attendances'), this.commander.api.get('/notifications')]);
     this.noticeShiftExpiry(notifications, now);
+    // Support notices missed by real time: the officer sees them in the notification list.
+    for (const n of Array.isArray(notifications) ? notifications : [])
+      if (n.kind === 'apoio' && n.occurrence && !n.read && Date.parse(n.createdAt) >= this.dutySince)
+        this.dispatchSeen(String(n.occurrence?._id ?? n.occurrence), 'apoio', 'consulta');
     for (const row of open)
       if (row.status === 'Despachada' && String(row.crew?._id ?? row.crew) === String(this.crewId))
         this.dispatchSeen(String(row._id), 'despacho', 'consulta');
@@ -256,7 +301,7 @@ export class CrewTeam extends Actor {
       if (!(await this.driver.recover(error))) this.unexpected(error, this.driver.context);
       if (now - this.leaveSince < RETURN_TIMEOUT_MS) return;
     }
-    await Promise.all([this.commander.logout(), this.driver.logout()]);
+    await Promise.all(this.members.map((officer) => officer.logout()));
     this.phase = 'encerrado';
     this.collector.flow('turno.fim', `Equipe ${this.team} encerrou o serviço.`, this.commander.context, { team: this.team });
   }
@@ -264,8 +309,7 @@ export class CrewTeam extends Actor {
   /** After an outage: valid sessions, real-time links and the true open attendance. */
   async reconcile(now) {
     if (this.phase === 'entrando' || this.phase === 'encerrado') return;
-    await this.commander.ensureSession();
-    await this.driver.ensureSession();
+    for (const officer of this.members) await officer.ensureSession();
     await reconcileAttendance(this, now);
   }
 
@@ -289,14 +333,14 @@ export class CrewTeam extends Actor {
         this.unexpected(error, this.driver.context);
       }
     }
-    await Promise.allSettled([this.commander.logout(), this.driver.logout()]);
+    await Promise.allSettled(this.members.map((officer) => officer.logout()));
     this.phase = 'encerrado';
     if (served) this.collector.flow('turno.fim', `Equipe ${this.team} encerrou o serviço (fim imediato do teste).`, this.commander.context, { team: this.team });
   }
 
   async shutdown() {
     await closeAttendanceNow(this, Date.now()).catch(() => {});
-    await Promise.allSettled([this.commander.logout(), this.driver.logout()]);
+    await Promise.allSettled(this.members.map((officer) => officer.logout()));
     this.phase = 'encerrado';
   }
 }

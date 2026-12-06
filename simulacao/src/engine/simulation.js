@@ -18,6 +18,8 @@ const WRAP_UP_LIMIT_MS = minutes(45);
 const MANUAL_END = 'encerrada manualmente';
 const BACKLOG_RETRY_MS = minutes(5);
 const BACKLOG_TRIES = 4;
+// The loop ticks every 10 s; a much longer gap means the computer slept (or the process froze).
+const SUSPEND_GAP_MS = minutes(5);
 
 const distance = (a, b) => Math.hypot(a.latitude - b.latitude, a.longitude - b.longitude);
 
@@ -230,7 +232,27 @@ export class Simulation {
     await this.browsers?.close();
   }
 
+  /**
+   * After the notebook wakes up: sessions, sockets, queue waiting times and pending notices are
+   * stale. The gap is not counted as test time (SimulationState caps each tick at 60 s).
+   */
+  async checkSuspension(now) {
+    const last = this.lastLoopAt;
+    this.lastLoopAt = now;
+    if (last == null || now - last < SUSPEND_GAP_MS) return;
+    const gapMs = now - last;
+    this.collector.event({ severity: 'medio', category: 'simulador', message: `Simulador ficou parado ${Math.round(gapMs / 60000)} min (computador suspenso ou processo travado); sessões, filas e guarnições foram reconciliadas. Esse tempo não conta no teste.`, details: { gapMs } });
+    this.health.reset();
+    this.collector.resetRecent?.();
+    this.watch.clear();
+    this.scheduler.reset();
+    // While paused the resume itself reconciles everyone.
+    if (!this.state.running) return;
+    await Promise.allSettled(this.actors.map((actor) => actor.reconcile(now).catch((error) => actor.unexpected?.(error))));
+  }
+
   async tick(now) {
+    await this.checkSuspension(now);
     await this.applyControl(now);
     await this.health.check(now);
     this.state.tick(now);

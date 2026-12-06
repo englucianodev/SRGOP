@@ -2,6 +2,8 @@
 // simulation (some written by AI) is always inserted with textContent, never as HTML.
 (() => {
   const REFRESH_MS = 5000;
+  const SUPPORT_PHASE = { deslocamento: 'Deslocando para apoio em', 'no-local': 'Em apoio em', retorno: 'Retornando do apoio em' };
+  const supportLabel = (s) => `${SUPPORT_PHASE[s.phase] ?? 'Apoio em'} ${s.city} (${s.protocol})`;
   const PHASE = {
     entrando: ['entrando', 'Entrando em serviço'],
     'em-servico': ['livre', 'Em serviço'],
@@ -67,6 +69,7 @@
 
   function stateOf(team) {
     if (team.attendance) return ['atendendo', 'Em atendimento'];
+    if (team.support) return ['atendendo', supportLabel(team.support)];
     return PHASE[team.phase] ?? ['entrando', team.phase];
   }
   const positionOf = (team) => (team.position?.latitude != null ? team.position : team.base);
@@ -80,6 +83,7 @@
       h('b', { text: `${team.city} · Equipe ${team.team}` }), h('br'),
       document.createTextNode(`Comandante: ${officer(team.commander)}`), h('br'),
       document.createTextNode(`Motorista: ${officer(team.driver)}`), h('br'),
+      ...(team.patrol ? [document.createTextNode(`Patrulheiro: ${officer(team.patrol)}`), h('br')] : []),
       document.createTextNode(`Situação: ${label}`));
     if (team.attendance) box.append(h('br'), document.createTextNode(`${team.attendance.protocol} · ${team.attendance.crimeType} · há ${minutesSince(team.attendance.startedAt, now)} min`));
     box.append(h('br'), h('span', { class: 'popup-gps', text: age == null ? 'GPS: aguardando o primeiro sinal (posição da base)' : `GPS: último sinal há ${age} s` }));
@@ -265,6 +269,7 @@
         h('div', { class: 'crime', text: a.crimeType }),
         h('div', { class: 'people' }, 'Cmt ', h('strong', { text: officer(team.commander) })),
         h('div', { class: 'people' }, 'Mot ', h('strong', { text: officer(team.driver) })),
+        ...(team.patrol ? [h('div', { class: 'people' }, 'Ptr ', h('strong', { text: officer(team.patrol) }))] : []),
         h('div', { class: 'notes', title: `${a.notesDone} de ${a.notesTotal} registros no atendimento` }, h('span', { style: `width:${progress}%` }))));
     }
   }
@@ -350,11 +355,11 @@
   }
 
   // ── Efetivo: preparação das contas e entrada em serviço ──────────
-  const DUTY = { comandante: 'Comandante', motorista: 'Motorista', cpu: 'Oficial da CPU' };
+  const DUTY = { comandante: 'Comandante', motorista: 'Motorista', patrulheiro: 'Patrulheiro', cpu: 'Oficial da CPU' };
   const RESULT = { criada: 'conta criada', atualizada: 'conta atualizada', existente: 'conta já existia' };
   const CITY_STATUS = { aguardando: 'aguardando', preparando: 'criando…', pronta: 'pronta' };
   const PREP_STATUS = { executando: 'Criando e atualizando as contas no sistema publicado…', concluida: 'Preparação concluída', falhou: 'Preparação falhou' };
-  const STEPS = [['login', 'Login'], ['liberacao', 'Liberação'], ['recebimento', 'Checklist da viatura'], ['ingresso', 'Ingresso do comandante'], ['pronto', 'Em serviço']];
+  const STEPS = [['login', 'Login'], ['liberacao', 'Liberação'], ['recebimento', 'Checklist da viatura'], ['ingresso', 'Ingresso da equipe'], ['pronto', 'Em serviço']];
   const RECENT_ENTRY_MS = 30 * 60000;
   const DOT = { servico: 'livre', entrando: 'entrando', saindo: 'saindo', fora: 'off' };
   const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '');
@@ -369,7 +374,7 @@
     return h('ol', { class: 'steps' }, STEPS.map(([, label], i) => h('li', { class: done || i < current ? 'ok' : i === current ? 'now' : '', text: label })));
   }
 
-  const crewOf = (person, teams) => teams.find((t) => t.city === person.city && (t.commander?.name === person.name || t.driver?.name === person.name)) ?? null;
+  const crewOf = (person, teams) => teams.find((t) => t.city === person.city && [t.commander, t.driver, t.patrol].some((o) => o?.name === person.name)) ?? null;
 
   /** [kind, text] of what this officer is doing in the running test. */
   function situationOf(person, team, cpu, now) {
@@ -379,6 +384,7 @@
     }
     if (!team) return ['fora', 'Fora de serviço (outra equipe ou teste parado)'];
     if (team.attendance) return ['servico', `Em atendimento (${team.attendance.protocol})`];
+    if (team.support) return ['servico', supportLabel(team.support)];
     if (team.phase === 'em-servico') return ['servico', 'Em serviço'];
     if (team.phase === 'entrando') return ['entrando', `Entrando: ${STEPS[stepIndex(team)][1]}${team.enterSince ? `, há ${minutesSince(team.enterSince, now)} min` : ''}`];
     return ['saindo', 'Saindo / troca de turno'];
@@ -462,7 +468,8 @@
       return h('article', { class: `entry${done ? ' done' : ''}` },
         h('div', { class: 'card-head' }, h('b', { text: `${t.city} · Equipe ${t.team}` }),
           h('span', { class: 'muted', text: done ? 'em serviço' : t.enterSince ? `há ${minutesSince(t.enterSince, now)} min` : '' })),
-        h('div', { class: 'people' }, 'Cmt ', h('strong', { text: officer(t.commander) }), ' · Mot ', h('strong', { text: officer(t.driver) })),
+        h('div', { class: 'people' }, 'Cmt ', h('strong', { text: officer(t.commander) }), ' · Mot ', h('strong', { text: officer(t.driver) }),
+          ...(t.patrol ? [' · Ptr ', h('strong', { text: officer(t.patrol) })] : [])),
         stepsList(t));
     }));
   }
@@ -508,7 +515,7 @@
       drawEvents(data.events);
       setCount('k-servico', teams.filter((t) => t.phase === 'em-servico').length);
       setCount('k-atendimento', teams.filter((t) => t.attendance).length);
-      setCount('k-livres', teams.filter((t) => t.phase === 'em-servico' && !t.attendance).length);
+      setCount('k-livres', teams.filter((t) => t.phase === 'em-servico' && !t.attendance && (!t.support || t.support.phase === 'retorno')).length);
       setCount('k-fotos', data.photos.count);
       firstDraw = false;
       drawJobs(data.process.jobs ?? {});

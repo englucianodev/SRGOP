@@ -15,8 +15,12 @@ const CLOSE_WAIT_MAX_MS = minutes(120);
 // Scans every 20 s so an open occurrence is forwarded in under 1 min.
 const SCAN_MS = minutes(1 / 3);
 const WAIT_WARNING_MS = minutes(5);
+// After the server refuses a dispatch (409) the CPU waits before trying that occurrence again.
+const DISPATCH_RETRY_MS = minutes(2);
 const isSimulated = (occurrence) => occurrence.description?.startsWith(config.tag);
 const idOf = (value) => String(value?._id ?? value ?? '');
+/** What the CPU screen shows: the crew is free only if the server says so. */
+const freeOnServer = (crew) => crew?.status === 'Disponível' && (crew.members?.length ?? 0) > 0 && !crew.currentOccurrence;
 
 /** Officer of the day at the CPU: dispatches open occurrences and authorizes support. */
 export class CpuActor extends Actor {
@@ -29,6 +33,7 @@ export class CpuActor extends Actor {
     this.next = { scan: 0, ping: 0, read: 0 };
     this.shiftId = null;
     this.waiting = new Map(); // occurrenceId → first seen open
+    this.dispatchRetryAt = new Map(); // occurrenceId → earliest new dispatch after a 409
     this.handling = new Set();
     this.officer.on('notification', (row) => {
       if (row?.kind === 'pendente' && row.occurrence) this.engine.watch.noteCpuNotice(idOf(row.occurrence));
@@ -138,19 +143,28 @@ export class CpuActor extends Actor {
     this.next.scan = now + minutes(between(0.1, 0.3));
   }
 
-  /** Open simulated occurrences go only to the crew of their own city (crews never leave their area). */
+  /**
+   * Open simulated occurrences go only to the crew of their own city (crews never leave their
+   * area except for support). The crew must be free both in the simulator and on the server.
+   */
   async scanOpen(now) {
-    const { items } = await this.officer.api.get('/occurrences?status=Em%20aberto&limit=100');
+    const [{ items }, crews] = await Promise.all([
+      this.officer.api.get('/occurrences?status=Em%20aberto&limit=100'),
+      this.officer.api.get('/crews'),
+    ]);
+    const crewById = new Map((Array.isArray(crews) ? crews : []).map((c) => [idOf(c._id), c]));
     const open = items.filter(isSimulated);
     const openIds = new Set(open.map((o) => idOf(o._id)));
     for (const id of this.waiting.keys()) if (!openIds.has(id)) this.waiting.delete(id);
+    for (const id of this.dispatchRetryAt.keys()) if (!openIds.has(id)) this.dispatchRetryAt.delete(id);
     for (const occurrence of open) {
       const id = idOf(occurrence._id);
       if (this.handling.has(id)) continue;
       if (!this.waiting.has(id)) this.waiting.set(id, now);
       const waited = now - this.waiting.get(id);
       const home = this.engine.teamForCity(idOf(occurrence.city));
-      const target = home?.available ? home : null;
+      const canTry = now >= (this.dispatchRetryAt.get(id) ?? 0);
+      const target = canTry && home?.available && freeOnServer(crewById.get(idOf(home.crewId))) ? home : null;
       if (target) {
         this.handling.add(id);
         this.enqueue({ at: now + responseDelayMs(), kind: 'despachar', occurrenceId: id, protocol: occurrence.protocol, crewId: target.crewId });
@@ -173,10 +187,12 @@ export class CpuActor extends Actor {
     } catch (error) {
       this.handling.delete(occurrenceId);
       if (error.status !== 409) throw error;
+      this.dispatchRetryAt.set(occurrenceId, now + DISPATCH_RETRY_MS);
       return;
     }
     this.handling.delete(occurrenceId);
     this.waiting.delete(occurrenceId);
+    this.dispatchRetryAt.delete(occurrenceId);
     this.engine.watch.watchDispatch(occurrenceId, protocol, now);
     this.collector.flow('despacho.enviado', `Despachou ${protocol}.`, this.context, { protocol });
   }
@@ -261,6 +277,9 @@ export class CpuActor extends Actor {
     if (!this.dispatching && this.phase !== 'saindo') return;
     await this.officer.ensureSession();
     this.handling.clear();
+    // Time spent paused or suspended is not queue waiting time.
+    this.waiting.clear();
+    this.dispatchRetryAt.clear();
   }
 
   async shutdown() {

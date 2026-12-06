@@ -33,7 +33,11 @@ const teamRow = (team) => ({
   gpsAt: team.gpsAt ?? null,
   commander: person(team.commander),
   driver: person(team.driver),
+  patrol: person(team.patrol),
   attendance: attendanceOf(team.attendance),
+  support: team.support
+    ? { protocol: team.support.protocol, phase: team.support.phase, city: team.support.cityName, latitude: team.support.to.latitude, longitude: team.support.to.longitude }
+    : null,
 });
 
 export function buildSnapshot(sim, now = Date.now()) {

@@ -48,6 +48,14 @@ test('porte e posse de arma de fogo dividem o peso da categoria de arma de fogo'
   assert.ok(Math.abs(share - CATEGORIES.armaFogo.weight) < 1e-9);
 });
 
+test('"Apreensão de arma de fogo" e "Posse irregular de arma de fogo" entram na categoria de apreensão', () => {
+  const types = [...SYSTEM_TYPES, 'Apreensão de arma de fogo', 'Posse irregular de arma de fogo'];
+  const { mapping, extras, others } = mapCrimeTypes(types);
+  const weapons = [mapping.armaFogo, ...extras.armaFogo].sort();
+  assert.deepEqual(weapons, ['Apreensão de arma de fogo', 'Porte ilegal de arma de fogo', 'Posse irregular de arma de fogo']);
+  assert.ok(!others.includes('Apreensão de arma de fogo'));
+});
+
 test('outros tipos com arma de fogo (disparo, omissão de cautela) não contam como apreensão', () => {
   const { mapping, extras, others } = mapCrimeTypes([...SYSTEM_TYPES, 'Posse de arma de fogo', 'Disparo de arma de fogo', 'Omissão de cautela na guarda de arma de fogo']);
   assert.deepEqual([mapping.armaFogo, ...extras.armaFogo], ['Porte ilegal de arma de fogo', 'Posse de arma de fogo']);
