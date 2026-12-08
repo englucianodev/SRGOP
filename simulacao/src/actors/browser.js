@@ -12,6 +12,22 @@ const ROUTES = {
 };
 const THROTTLE_MS = minutes(10);
 const CRASH_TEXT = 'Não foi possível exibir esta página';
+const SHIFT_NOTICE = 'Turno do CPU encerrado';
+const NOTICE_TIMEOUT_MS = 10000;
+
+/**
+ * Closes the "Turno do CPU encerrado" notice the way an officer would ("Depois"). The
+ * notice covers the whole screen when an officer returns as CPU with a closed shift.
+ * Any other open dialog is left alone so it keeps being reported as a screen problem.
+ * @returns {Promise<boolean>} true when the notice was open and got closed
+ */
+export async function dismissShiftNotice(page) {
+  const dialog = page.locator('dialog[open]').filter({ hasText: SHIFT_NOTICE }).first();
+  if (!(await dialog.isVisible().catch(() => false))) return false;
+  await dialog.getByRole('button', { name: 'Depois' }).click({ timeout: NOTICE_TIMEOUT_MS });
+  await dialog.waitFor({ state: 'hidden', timeout: NOTICE_TIMEOUT_MS }).catch(() => {});
+  return true;
+}
 
 /** A real browser session of one officer, looking for screen, console and JS errors. */
 class BrowserObserver {
@@ -77,6 +93,8 @@ class BrowserObserver {
   }
 
   async navigate(route) {
+    if (await dismissShiftNotice(this.page))
+      this.collector.flow('navegador.aviso-turno-cpu', `Aviso "${SHIFT_NOTICE}" fechado com "Depois".`, this.eventContext);
     const link = this.page.locator(`nav[aria-label="Menu principal"] a[href="${route}"]`).first();
     const menu = this.page.getByRole('button', { name: 'Abrir menu' });
     if (await menu.isVisible().catch(() => false)) await menu.click().catch(() => {});
