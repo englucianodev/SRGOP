@@ -18,6 +18,32 @@ test('aviso de despacho que chega antes da resposta HTTP não vira falso alerta'
   assert.equal(collector.rows.filter((r) => r.code === 'despacho.recebido').length, 1);
 });
 
+test('redespacho após rejeição: aviso que chega antes da resposta HTTP não vira falso alerta', () => {
+  const collector = fakeCollector();
+  const watch = new NotificationWatch(collector);
+  const now = Date.now();
+  // 1º despacho, percebido e rejeitado pela guarnição.
+  watch.noteDispatchReceived('occ4', 'tempo-real');
+  watch.watchDispatch('occ4', '00004', now);
+  // CPU despacha de novo; o aviso chega antes da resposta HTTP, como no 1º.
+  watch.noteDispatchReceived('occ4', 'tempo-real');
+  watch.watchDispatch('occ4', '00004', now + 90000);
+  watch.check(now + 200000);
+  assert.equal(collector.rows.filter((r) => r.category === 'tempo-real').length, 0);
+  assert.equal(collector.rows.filter((r) => r.code === 'despacho.recebido').length, 2);
+});
+
+test('redespacho cujo aviso nunca chega ainda é denunciado', () => {
+  const collector = fakeCollector();
+  const watch = new NotificationWatch(collector);
+  const now = Date.now();
+  watch.watchDispatch('occ5', '00005', now);
+  watch.noteDispatchReceived('occ5', 'tempo-real', now + 50);
+  watch.watchDispatch('occ5', '00005', now + 90000);
+  watch.check(now + 200000);
+  assert.equal(collector.rows.filter((r) => r.category === 'tempo-real').length, 1);
+});
+
 test('aviso ao CPU que chega antes do registro é casado depois', () => {
   const collector = fakeCollector();
   const watch = new NotificationWatch(collector);

@@ -60,6 +60,14 @@ export class CrewTeam extends Actor {
   }
 
   /**
+   * A dispatch or an authorized support was seen but not handled yet. The server already
+   * counts the crew as busy, so an occurrence it registers now stays open for the CPU.
+   */
+  get awaitingDispatch() {
+    return [...this.seenDispatches].some((key) => !key.startsWith('apoio:')) || this.tasks.some((t) => t.kind === 'iniciar-apoio');
+  }
+
+  /**
    * A dispatch is evaluated once per sighting. When the evaluation ends (rejected, busy, not for
    * this crew) the id is released, so a new dispatch of the same occurrence is seen again.
    */
@@ -81,7 +89,10 @@ export class CrewTeam extends Actor {
     if (this.phase === 'encerrado') return;
     // A team that never got into service has nothing to keep alive; it only logs out.
     if (!this.neverServed) {
-      for (const task of this.takeDue(now)) await this.runTask(task, now);
+      // Dispatches and supports first: a new registration must know whether the crew is busy.
+      const due = this.takeDue(now);
+      const ordered = [...due.filter((t) => t.kind !== 'registrar'), ...due.filter((t) => t.kind === 'registrar')];
+      for (const task of ordered) await this.runTask(task, now);
       await this.routine(now);
       await this.attend(now);
     }

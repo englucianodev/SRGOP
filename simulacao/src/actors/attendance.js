@@ -25,8 +25,13 @@ export function closeBody(team, { summary, results = {} }, details = config.clos
 const scenarioSnapshot = ({ notes, summary, results, durationMs, wantsSupport, category, crimeType, latitude, longitude }) =>
   ({ notes, summary, results, durationMs, wantsSupport, category, crimeType, latitude, longitude });
 
-/** Commander registers an occurrence; in the crew's own city the system assigns it at once. */
+/**
+ * Commander registers an occurrence; in the crew's own city the system assigns it at once,
+ * but only to a free crew. A busy one (attending, dispatched, on support) gets it "Em aberto"
+ * for the CPU to dispatch, which is the expected outcome and not a problem.
+ */
 export async function registerOccurrence(team, { scenario, targetCity }, now) {
+  const free = team.available && !team.awaitingDispatch;
   const body = {
     occurredAt: new Date(now - minutes(intBetween(3, 25))).toISOString(),
     city: targetCity._id,
@@ -58,7 +63,8 @@ export async function registerOccurrence(team, { scenario, targetCity }, now) {
     startAttendance(team, occurrence, scenarioSnapshot(scenario), 'automatico', now);
     return;
   }
-  team.collector.event({ ...team.commander.context, severity: 'alto', category: 'atendimento-automatico', message: `Ocorrência cadastrada pela guarnição na própria cidade não foi assumida automaticamente (situação "${occurrence.status}").`, details: { protocol: occurrence.protocol } });
+  if (free)
+    team.collector.event({ ...team.commander.context, severity: 'alto', category: 'atendimento-automatico', message: `Ocorrência cadastrada pela guarnição na própria cidade não foi assumida automaticamente (situação "${occurrence.status}").`, details: { protocol: occurrence.protocol } });
   team.engine.expectCpuNotice(occurrence._id, occurrence.protocol, now);
 }
 

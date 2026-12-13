@@ -14,6 +14,27 @@ const THROTTLE_MS = minutes(10);
 const CRASH_TEXT = 'Não foi possível exibir esta página';
 const SHIFT_NOTICE = 'Turno do CPU encerrado';
 const NOTICE_TIMEOUT_MS = 10000;
+const DEFAULT_INACTIVITY_MINUTES = 5;
+// The server counts inactivity in real time, whatever SIM_ESCALA_TEMPO is.
+const MINUTE_MS = 60000;
+const INACTIVITY_MARGIN_MS = MINUTE_MS;
+const POLICY_ROUTE = /\/api\/auth\/(login|me|activity)$/;
+
+/**
+ * Time until the next screen visit. Off duty (e.g. logged in at the shift change, before the
+ * crew is in service) the system ends a session idle for 5 min, so the officer comes back
+ * before that; on duty the drawn gap is kept.
+ * @param {{ onDuty?: boolean, inactivityMinutes?: number, offDutyInactivityMinutes?: number, dutyEndsAt?: string|null } | null} policy
+ * @param {number} gapMs drawn gap between visits
+ * @returns {number}
+ */
+export function nextVisitDelayMs(policy, gapMs, now = Date.now()) {
+  const onDuty = policy?.onDuty && (!policy.dutyEndsAt || now < Date.parse(policy.dutyEndsAt));
+  const limitMinutes = onDuty
+    ? policy.inactivityMinutes
+    : policy?.offDutyInactivityMinutes || DEFAULT_INACTIVITY_MINUTES;
+  return Math.min(gapMs, Math.max(INACTIVITY_MARGIN_MS, limitMinutes * MINUTE_MS - INACTIVITY_MARGIN_MS));
+}
 
 /**
  * Closes the "Turno do CPU encerrado" notice the way an officer would ("Depois"). The
@@ -73,6 +94,13 @@ class BrowserObserver {
     page.on('console', (m) => m.type() === 'error' && !m.text().startsWith('Failed to load resource') && this.problem('medio', 'interface', `Erro no console do navegador: ${m.text().slice(0, 300)}`));
     page.on('pageerror', (e) => this.problem('alto', 'interface', `Erro de JavaScript na tela: ${e.message.slice(0, 300)}`, { shot: true }));
     page.on('response', (r) => r.url().startsWith(config.apiUrl) && r.status() >= 500 && this.problem('critico', 'erro-servidor', `Tela recebeu erro ${r.status()} em ${new URL(r.url()).pathname}`, { shot: true }));
+    // The inactivity policy the screen itself receives; it sets how long the officer may stay away.
+    page.on('response', (r) => {
+      if (!r.ok() || !POLICY_ROUTE.test(new URL(r.url()).pathname)) return;
+      r.json().then((body) => {
+        if (body?.inactivityPolicy) this.policy = body.inactivityPolicy;
+      }).catch(() => {});
+    });
     // ERR_ABORTED = the screen was left while a request was in flight (normal navigation).
     page.on('requestfailed', (r) => r.url().startsWith(config.apiUrl) && !String(r.failure()?.errorText).includes('ERR_ABORTED') && this.problem('alto', 'rede', `Requisição da tela falhou: ${new URL(r.url()).pathname} (${r.failure()?.errorText})`));
     await this.login();
@@ -105,7 +133,16 @@ class BrowserObserver {
 
   async step(now) {
     if (now < this.nextAt) return;
-    this.nextAt = now + minutes(between(4, 8));
+    const gapMs = minutes(between(4, 8));
+    this.nextAt = now + gapMs;
+    try {
+      await this.visit();
+    } finally {
+      this.nextAt = Date.now() + nextVisitDelayMs(this.policy, gapMs);
+    }
+  }
+
+  async visit() {
     if (!this.page) return this.open();
     if (this.page.url().includes('/login')) {
       await this.problem('alto', 'sessao', 'Tela voltou para o login sem o policial sair (sessão encerrada).', { shot: true });

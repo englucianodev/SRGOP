@@ -28,11 +28,12 @@ export class NotificationWatch {
   noteDispatchReceived(occurrenceId, via, at = Date.now()) {
     const id = String(occurrenceId);
     const entry = this.dispatches.get(id);
-    if (!entry) {
+    // An already received entry means a new dispatch of the same occurrence (after a
+    // rejection): its notice also comes before the HTTP response that registers it.
+    if (!entry || entry.received) {
       if (!this.earlyDispatches.has(id)) this.earlyDispatches.set(id, { via, at });
       return;
     }
-    if (entry.received) return;
     entry.received = true;
     const latencyMs = Math.max(0, at - entry.at);
     this.collector.flow('despacho.recebido', `Guarnição percebeu o despacho de ${entry.protocol} (${via}).`, {}, { protocol: entry.protocol, latencyMs, via });

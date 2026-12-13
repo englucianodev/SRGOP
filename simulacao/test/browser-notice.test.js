@@ -51,3 +51,22 @@ test('propaga a falha do clique para virar um problema de interface', async () =
   const { page } = fakePage({ dialogText: 'Turno do CPU encerrado', clickFails: true });
   await assert.rejects(dismissShiftNotice(page), /Timeout/);
 });
+
+test('fora de serviço o observador volta à tela antes do limite de inatividade', async () => {
+  const { nextVisitDelayMs } = await import('../src/actors/browser.js');
+  const offDuty = { onDuty: false, inactivityMinutes: 5, offDutyInactivityMinutes: 5, dutyEndsAt: null };
+  assert.ok(nextVisitDelayMs(offDuty, 8 * 60000) < 5 * 60000);
+  assert.ok(nextVisitDelayMs(null, 8 * 60000) < 5 * 60000, 'sem política conhecida, usa o limite padrão de 5 min');
+});
+
+test('em serviço o observador mantém o intervalo sorteado', async () => {
+  const { nextVisitDelayMs } = await import('../src/actors/browser.js');
+  const onDuty = { onDuty: true, inactivityMinutes: 360, offDutyInactivityMinutes: 5, dutyEndsAt: new Date(Date.now() + 3600000).toISOString() };
+  assert.equal(nextVisitDelayMs(onDuty, 8 * 60000), 8 * 60000);
+});
+
+test('serviço já terminado volta ao limite de fora de serviço', async () => {
+  const { nextVisitDelayMs } = await import('../src/actors/browser.js');
+  const ended = { onDuty: true, inactivityMinutes: 360, offDutyInactivityMinutes: 5, dutyEndsAt: new Date(Date.now() - 1000).toISOString() };
+  assert.ok(nextVisitDelayMs(ended, 8 * 60000) < 5 * 60000);
+});

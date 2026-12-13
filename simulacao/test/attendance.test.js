@@ -84,3 +84,45 @@ test('encerramento: delegacia e apreensões só com a opção ligada (backend pu
   assert.match(full.policeStation, /Delegacia.*Tuntum/);
   assert.equal(full.seizures.length, 1);
 });
+
+const registeringTeam = ({ free, status }) => {
+  const events = [];
+  const notices = [];
+  const team = fakeTeam(null);
+  Object.assign(team, {
+    events,
+    notices,
+    city: { _id: 'city1', name: 'Tuntum' },
+    available: free,
+    awaitingDispatch: false,
+  });
+  team.commander.id = 'c1';
+  team.commander.api.post = async () => ({ _id: 'o9', protocol: '00009', status, acceptedBy: status === 'Em atendimento' ? 'c1' : undefined });
+  team.collector = { flow() {}, event: (e) => events.push(e) };
+  team.engine.expectCpuNotice = (id) => notices.push(id);
+  return team;
+};
+const ownCityCall = { scenario: { crimeType: 'Furto', notes: [], durationMs: MIN, results: {} }, targetCity: { _id: 'city1', name: 'Tuntum' } };
+
+test('guarnição ocupada que cadastra na própria cidade: "Em aberto" é o esperado, sem alerta', async () => {
+  const { registerOccurrence } = await import('../src/actors/attendance.js');
+  const team = registeringTeam({ free: false, status: 'Em aberto' });
+  await registerOccurrence(team, ownCityCall, Date.now());
+  assert.equal(team.events.filter((e) => e.category === 'atendimento-automatico').length, 0);
+  assert.deepEqual(team.notices, ['o9'], 'a ocorrência fica para o CPU despachar');
+});
+
+test('guarnição com despacho ainda em avaliação também não espera atendimento automático', async () => {
+  const { registerOccurrence } = await import('../src/actors/attendance.js');
+  const team = registeringTeam({ free: true, status: 'Em aberto' });
+  team.awaitingDispatch = true;
+  await registerOccurrence(team, ownCityCall, Date.now());
+  assert.equal(team.events.filter((e) => e.category === 'atendimento-automatico').length, 0);
+});
+
+test('guarnição livre que cadastra na própria cidade e não é atendida ainda gera alerta', async () => {
+  const { registerOccurrence } = await import('../src/actors/attendance.js');
+  const team = registeringTeam({ free: true, status: 'Em aberto' });
+  await registerOccurrence(team, ownCityCall, Date.now());
+  assert.equal(team.events.filter((e) => e.category === 'atendimento-automatico').length, 1);
+});
