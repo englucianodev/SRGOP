@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { io } from 'socket.io-client';
 import { api } from '../services/api';
 import { connection, isNetworkFailure } from '../services/connection';
+import { isStaleSessionError } from '../services/errorFilter';
 import { whenServerReady } from '../services/startup';
 const Context = createContext(null);
 export const useApp = () => useContext(Context);
@@ -77,7 +78,7 @@ export function AppProvider({ children }) {
   }, []);
   useEffect(() => {
     const listener = (e) => {
-      if (e.detail?.status === 401 && loggedOut.current) return;
+      if (isStaleSessionError(e.detail, loggedOut.current)) return;
       // One network-error notice per outage, none while the reconnect indicator is showing.
       if (isNetworkFailure(e.detail?.status) && !connection.announceNetworkError()) return;
       setError(e.detail);

@@ -24,6 +24,7 @@ describe('api client', () => {
       message: 'Dados inválidos',
       origin: 'Ocorrências',
       status: 422,
+      url: '/occurrences',
     });
   });
 

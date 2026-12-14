@@ -34,6 +34,7 @@ api.interceptors.response.use(
               'Não foi possível conectar ao servidor. Verifique sua conexão e a disponibilidade da API.',
             origin: error.response?.data?.origin || `Conexão / ${error.config?.url || 'API'}`,
             status: error.response?.status,
+            url: error.config?.url,
           },
         }),
       );
