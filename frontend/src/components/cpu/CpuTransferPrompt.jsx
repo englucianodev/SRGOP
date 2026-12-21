@@ -10,8 +10,11 @@ export default function CpuTransferPrompt() {
   const { data: cpu } = useData('/cpu');
   const [dismissed, setDismissed] = useState(null);
   const transfer = cpu?.transfer;
-  if (!transfer || String(transfer.to) !== String(app.user._id) || dismissed === transfer._id)
-    return null;
+  const forMe =
+    Boolean(transfer) && String(transfer.to) === String(app.user._id) && dismissed !== transfer._id;
+  // The recipient decides knowing what he would take over (M17): the live handover totals.
+  const { data: handover } = useData(forMe ? '/cpu/handover' : null);
+  if (!forMe) return null;
   const answer = async (accept) => {
     const done = await app.run(
       () => api.post('/cpu/transfer/answer', { accept }),
@@ -25,6 +28,7 @@ export default function CpuTransferPrompt() {
         <b>{cpu.officer?.name || 'O CPU atual'}</b> quer passar o serviço do CPU para você.
       </p>
       {transfer.reason && <p>Motivo: {transfer.reason}</p>}
+      <TransferPendencies totals={handover?.summary?.totals} />
       <div className="form-actions">
         <Button variant="secondary" onClick={() => answer(false)}>
           Recusar
@@ -32,5 +36,30 @@ export default function CpuTransferPrompt() {
         <Button onClick={() => answer(true)}>Aceitar</Button>
       </div>
     </Modal>
+  );
+}
+
+const PENDENCIES = [
+  ['open', 'Em aberto'],
+  ['dispatched', 'Despachadas'],
+  ['attendances', 'Em atendimento'],
+  ['supportRequests', 'Apoios'],
+  ['emergencies', 'Urgências UU'],
+  ['vehicleChecklists', 'Checklists'],
+];
+/** Summary of the service the recipient would take over, shown inside the transfer request. */
+function TransferPendencies({ totals }) {
+  if (!totals) return null;
+  return (
+    <div aria-label="Resumo da passagem">
+      <p className="muted">Pendências do serviço que você vai receber:</p>
+      <div className="results-strip">
+        {PENDENCIES.map(([key, label]) => (
+          <span key={key}>
+            {label}: <b>{totals[key] ?? 0}</b>
+          </span>
+        ))}
+      </div>
+    </div>
   );
 }

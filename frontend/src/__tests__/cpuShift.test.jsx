@@ -105,6 +105,69 @@ describe('CPU shift screens', () => {
     );
   });
 
+  it('M17: o pedido de passagem mostra o resumo das pendências que o destinatário vai receber', async () => {
+    respond({
+      '/notifications': [],
+      '/cpu': {
+        _id: 's1',
+        officer: { _id: 'u1', name: 'João' },
+        transfer: { _id: 't1', to: 'u2', status: 'Pendente' },
+        pending: null,
+      },
+      '/cpu/handover': {
+        summary: {
+          totals: {
+            open: 2,
+            dispatched: 1,
+            attendances: 3,
+            supportRequests: 1,
+            emergencies: 0,
+            vehicleChecklists: 4,
+          },
+        },
+      },
+    });
+    renderLayout();
+    const resumo = await screen.findByLabelText('Resumo da passagem');
+    expect(resumo.textContent).toContain('Em aberto: 2');
+    expect(resumo.textContent).toContain('Em atendimento: 3');
+    expect(resumo.textContent).toContain('Checklists: 4');
+  });
+
+  it('quem não é o destinatário não consulta o resumo da passagem', async () => {
+    respond({
+      '/notifications': [],
+      '/cpu': { _id: 's1', officer: 'u1', transfer: { _id: 't1', to: 'u9', status: 'Pendente' } },
+    });
+    renderLayout();
+    await waitFor(() => expect(get).toHaveBeenCalledWith('/cpu'));
+    expect(get).not.toHaveBeenCalledWith('/cpu/handover');
+  });
+
+  it('M15: pedido de apoio no sino leva aos atendimentos', async () => {
+    respond({
+      '/notifications': [
+        {
+          _id: 'n2',
+          kind: 'pedido-apoio',
+          read: false,
+          occurrence: 'o1',
+          title: 'Pedido de apoio',
+          message: '00001-20122026: apoio solicitado',
+          createdAt: '2026-11-18T12:00:00Z',
+        },
+      ],
+      '/cpu': null,
+    });
+    renderLayout();
+    const bell = await screen.findAllByRole('button');
+    const sino = bell.find((b) => /notifica/i.test(b.getAttribute('aria-label') || ''));
+    expect(sino).toBeTruthy();
+    await userEvent.click(sino);
+    const link = await screen.findByRole('link', { name: 'Abrir pedidos de apoio' });
+    expect(link.getAttribute('href')).toBe('/atendimento');
+  });
+
   it('não mostra a passagem a quem não é o destinatário', async () => {
     respond({
       '/notifications': [],

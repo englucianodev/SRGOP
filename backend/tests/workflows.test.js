@@ -18,6 +18,7 @@ import {
   AuditLog,
   SupportRequest,
   CrewShift,
+  Notification,
 } from '../models/index.js';
 import { connectDatabase } from '../config/database.js';
 import { expireShifts } from '../services/operations.js';
@@ -382,6 +383,14 @@ test('apoio reserva equipe, comunicação respeita participantes e conclusão li
     reason: 'Solicito apoio da equipe mais próxima.',
   });
   assert.equal(support.status, 201);
+  // M15/FT10: o pedido também chega à central de notificações de quem autoriza.
+  const notices = await Notification.find({ kind: 'pedido-apoio', occurrence: row._id }).lean();
+  assert.ok(notices.length >= 1);
+  assert.match(notices[0].message, /Guarnição apoio/);
+  assert.ok(
+    notices.every((n) => String(n.user) !== String(soldier2._id)),
+    'o Praça que pediu não recebe o aviso',
+  );
   assert.equal(
     (await post(soldierAgent, `/attendances/support/${support.body._id}/authorize`)).status,
     403,

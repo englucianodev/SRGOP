@@ -15,7 +15,7 @@ export default mongoose.model(
       read: { type: Boolean, default: false },
       kind: {
         type: String,
-        enum: ['despacho', 'apoio', 'sistema', 'chat', 'pendente', 'automatico', 'urgencia', 'turno-expirado', 'passagem-cpu', 'turno-cpu'],
+        enum: ['despacho', 'apoio', 'sistema', 'chat', 'pendente', 'automatico', 'urgencia', 'turno-expirado', 'passagem-cpu', 'turno-cpu', 'pedido-apoio'],
         default: 'sistema',
       },
     },

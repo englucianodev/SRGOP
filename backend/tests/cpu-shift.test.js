@@ -114,8 +114,22 @@ test('sem turno aberto GET /cpu devolve null', async () => {
 test('dois oficiais assumem ao mesmo tempo: só um turno aberto', async () => {
   const [a, b] = await Promise.all([post(o1.agent, '/cpu'), post(o2.agent, '/cpu')]);
   assert.deepEqual([a.status, b.status].sort(), [201, 409]);
-  assert.match([a, b].find((r) => r.status === 409).body.message, /ainda não fechou/);
+  assert.match([a, b].find((r) => r.status === 409).body.message, /CPU do dia já está com/);
   assert.equal(await CpuShift.countDocuments({ status: 'Aberto' }), 1);
+});
+test('M09: com o CPU do dia aberto, outro oficial recebe o nome do CPU atual', async () => {
+  await post(o1.agent, '/cpu');
+  const r = await post(o2.agent, '/cpu');
+  assert.equal(r.status, 409);
+  assert.match(r.body.message, /O CPU do dia já está com .*OficialUm/);
+  assert.match(r.body.message, /peça a passagem do serviço/);
+  assert.doesNotMatch(r.body.message, /CPU anterior/);
+});
+test('o próprio CPU do dia ao assumir de novo é avisado de que já é o CPU', async () => {
+  await post(o1.agent, '/cpu');
+  const r = await post(o1.agent, '/cpu');
+  assert.equal(r.status, 409);
+  assert.equal(r.body.message, 'Você já é o CPU do dia.');
 });
 test('com turno anterior aberto o próximo oficial recebe 409 com o motivo', async () => {
   const yesterday = new Date(Date.now() - DAY_MS);

@@ -245,7 +245,7 @@ export function AppProvider({ children }) {
         refresh();
         return;
       }
-      if (['chat', 'pendente', 'automatico'].includes(n.kind)) {
+      if (['chat', 'pendente', 'automatico', 'pedido-apoio'].includes(n.kind)) {
         setNotificationRevision((v) => v + 1);
         if (heardNotifications.current.has(n._id)) return;
         heardNotifications.current.add(n._id);
@@ -255,7 +255,7 @@ export function AppProvider({ children }) {
           setToast(`${n.title}: ${n.message}`);
         const ctx = audio.current;
         if (sound && settings?.soundEnabled !== false && ctx?.state === 'running') {
-          (n.kind === 'pendente' ? [880, 1100] : [660, 880]).forEach((frequency, index) => {
+          (['pendente', 'pedido-apoio'].includes(n.kind) ? [880, 1100] : [660, 880]).forEach((frequency, index) => {
             const oscillator = ctx.createOscillator();
             const gain = ctx.createGain();
             oscillator.frequency.value = frequency;

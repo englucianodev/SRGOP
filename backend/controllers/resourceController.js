@@ -26,7 +26,7 @@ import {
   openCpuShift,
   closeCpuShift,
   shiftPending,
-  pendingMessage,
+  cpuBusyMessage,
 } from '../services/cpuShift.js';
 import { id } from '../middlewares/validation.js';
 import { audit } from '../services/audit.js';
@@ -561,7 +561,7 @@ export async function assumeCpu(req, res) {
   try {
     row = await transaction(async (session) => {
       const open = await currentCpu(session);
-      if (open) throw new AppError(pendingMessage(await shiftPending(open)), 409, 'CPU');
+      if (open) throw new AppError(await cpuBusyMessage(open, req.user._id), 409, 'CPU');
       const shift = await openCpuShift(req.user._id, { session, handover });
       await audit(req.user, 'Assumiu CPU', 'CpuShift', shift._id, '', session);
       return shift;
@@ -570,7 +570,7 @@ export async function assumeCpu(req, res) {
     if (err.code !== 11000) throw err;
     // Lost the race for the unique open-shift index.
     const open = await currentCpu();
-    throw new AppError(pendingMessage(await shiftPending(open || { day: '' })), 409, 'CPU');
+    throw new AppError(await cpuBusyMessage(open), 409, 'CPU');
   }
   changed('cpu');
   serviceChanged();
@@ -612,7 +612,7 @@ export async function updateCpu(req, res) {
   } catch (err) {
     if (err.code !== 11000) throw err;
     const open = await currentCpu();
-    throw new AppError(pendingMessage(await shiftPending(open || { day: '' })), 409, 'CPU');
+    throw new AppError(await cpuBusyMessage(open), 409, 'CPU');
   }
   const row = result.shift;
   if (result.notification) deliverNotifications([result.notification]);

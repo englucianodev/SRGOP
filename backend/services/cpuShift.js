@@ -165,6 +165,22 @@ export async function shiftPending(shift) {
 export const pendingMessage = (pending) =>
   `O turno do CPU anterior ainda não fechou: ${pending.attending.length} atendimento(s) e ${pending.onDuty.length} guarnição(ões) em serviço.`;
 
+/**
+ * Why an officer cannot open a CPU shift now. A shift of today's service day belongs to the
+ * current CPU (only the handover changes it); one from an earlier day is the previous CPU
+ * whose pending work still holds the shift open.
+ */
+export async function cpuBusyMessage(open, userId = null) {
+  if (open && open.day === serviceWindow().day) {
+    if (userId && String(officerIdOf(open)) === String(userId)) return 'Você já é o CPU do dia.';
+    const officer = open.officer?.name
+      ? [open.officer.rank, open.officer.name].filter(Boolean).join(' ')
+      : 'outro oficial';
+    return `O CPU do dia já está com ${officer}. Para assumir, peça a passagem do serviço.`;
+  }
+  return pendingMessage(await shiftPending(open || { day: '' }));
+}
+
 /** Session-policy helper: end of the duty for an officer holding the open shift. */
 export const cpuDutyEnd = (shift, now = Date.now()) =>
   new Date(Math.max(+shift.plannedEnd, now + MIN_SESSION_AFTER_MS));

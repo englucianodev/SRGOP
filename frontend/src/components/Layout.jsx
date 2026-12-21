@@ -158,7 +158,11 @@ export default function Layout() {
               <span>
                 {app.user.role === 'Praça' && path === '/guarnicoes' ? 'Minha guarnição' : label}
               </span>
-              {path === '/atendimento' && app.ringing && <i className="notification-dot" />}
+              {path === '/atendimento' &&
+                (app.ringing ||
+                  notifications.some((n) => n.kind === 'pedido-apoio' && !n.read)) && (
+                  <i className="notification-dot" />
+                )}
               {path === '/despachos' &&
                 notifications.some((n) => n.kind === 'pendente' && !n.read) && (
                   <i className="notification-dot" />
@@ -320,6 +324,18 @@ export default function Layout() {
                     }}
                   >
                     Abrir despachos
+                  </NavLink>
+                )}
+                {n.kind === 'pedido-apoio' && n.occurrence && (
+                  <NavLink
+                    className="button secondary"
+                    to="/atendimento"
+                    onClick={() => {
+                      setBell(false);
+                      if (!n.read) app.run(() => api.patch(`/notifications/${n._id}/read`));
+                    }}
+                  >
+                    Abrir pedidos de apoio
                   </NavLink>
                 )}
                 {n.kind === 'chat' && n.chat && (

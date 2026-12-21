@@ -33,6 +33,31 @@ export async function queuePendingDispatch(occurrence, session, officerId, kind 
   }
   return notifications;
 }
+/**
+ * Tells whoever authorizes support (the CPU of the day, or every Administrativo when there is
+ * no CPU) that a crew asked for support. Runs inside the request's transaction; the caller
+ * delivers the returned rows after commit.
+ */
+export async function queueSupportRequestNotice(occurrence, targetCrewName, session) {
+  const cpu = (await currentCpu(session))?.officer?._id;
+  let users = cpu
+    ? await User.find({ _id: cpu, role: 'Oficial', active: true }).session(session || null)
+    : [];
+  if (!users.length)
+    users = await User.find({ role: 'Administrativo', active: true }).session(session || null);
+  if (!users.length) return [];
+  const crew = targetCrewName ? ` para ${targetCrewName}` : '';
+  return Notification.create(
+    users.map((user) => ({
+      user: user._id,
+      occurrence: occurrence._id,
+      kind: 'pedido-apoio',
+      title: 'Pedido de apoio',
+      message: `${occurrence.protocol}: apoio solicitado${crew}; autorize ou recuse em Atendimento.${!cpu ? ' CPU do serviço ainda não definido.' : ''}`,
+    })),
+    { session, ordered: true },
+  );
+}
 export async function notifyPendingForCpu(officerId) {
   const pending = await Occurrence.find({ deleted: false, status: 'Em aberto' })
     .sort({ createdAt: -1 })

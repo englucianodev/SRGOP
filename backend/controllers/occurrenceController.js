@@ -19,7 +19,7 @@ import { describeChanges } from '../utils/occurrenceDetails.js';
 import { dayRange, serviceWindow } from '../utils/time.js';
 import { audit } from '../services/audit.js';
 import { changed, attendanceChanged, deliverNotifications } from '../services/realtime.js';
-import { queuePendingDispatch } from '../services/pendingDispatch.js';
+import { queuePendingDispatch, queueSupportRequestNotice } from '../services/pendingDispatch.js';
 import { getOccurrence, history, transaction, canAttend } from '../services/operations.js';
 import { id as idSchema } from '../middlewares/validation.js';
 import { z } from 'zod';
@@ -406,16 +406,15 @@ export async function support(req, res) {
       409,
     );
     requireValue(String(row.crew) !== req.input.targetCrew, 'Selecione outra guarnição.');
-    requireValue(
-      await Crew.exists({
-        _id: req.input.targetCrew,
-        status: 'Disponível',
-        inspectionBlocked: { $ne: true },
-        ...activeDuty(),
-      }).session(session),
-      'Guarnição não está disponível.',
-      409,
-    );
+    const target = await Crew.findOne({
+      _id: req.input.targetCrew,
+      status: 'Disponível',
+      inspectionBlocked: { $ne: true },
+      ...activeDuty(),
+    })
+      .select('name')
+      .session(session);
+    requireValue(target, 'Guarnição não está disponível.', 409);
     requireValue(
       !(await SupportRequest.exists({
         occurrence: row._id,
@@ -432,8 +431,10 @@ export async function support(req, res) {
     row.history.push(history(req.user, 'Apoio solicitado', req.input.reason));
     await row.save({ session });
     await audit(req.user, 'Solicitação de apoio', 'Occurrence', row._id, req.input.reason, session);
-    return support;
+    const notifications = await queueSupportRequestNotice(row, target.name, session);
+    return { support, notifications };
   });
+  deliverNotifications(result.notifications);
   changed('support');
-  res.status(201).json(result);
+  res.status(201).json(result.support);
 }

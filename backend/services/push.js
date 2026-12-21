@@ -11,6 +11,7 @@ export const PUSH_KINDS = [
   'pendente',
   'turno-expirado',
   'passagem-cpu',
+  'pedido-apoio',
 ];
 export const MAX_PUSH_FAILURES = 5;
 export const MAX_SUBSCRIPTIONS_PER_USER = 10;
@@ -29,6 +30,7 @@ const PUSH_URLS = {
   pendente: () => '/despachos',
   'turno-expirado': () => '/atendimento',
   'passagem-cpu': () => '/dashboard',
+  'pedido-apoio': () => '/atendimento',
   urgencia: (row) => (row.emergency ? `/mapa?emergency=${row.emergency}` : '/mapa'),
 };
 
