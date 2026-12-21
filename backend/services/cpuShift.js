@@ -187,19 +187,24 @@ const DUTY_TIMEZONE = 'America/Fortaleza';
 
 /** Fills `dutyDay` on legacy occurrences from createdAt (service day starts at 08h local). */
 export async function backfillDutyDay() {
-  const result = await Occurrence.updateMany({ dutyDay: { $exists: false } }, [
-    {
-      $set: {
-        dutyDay: {
-          $dateToString: {
-            format: '%Y-%m-%d',
-            date: { $subtract: ['$createdAt', DUTY_DAY_OFFSET_MS] },
-            timezone: DUTY_TIMEZONE,
+  const result = await Occurrence.updateMany(
+    { dutyDay: { $exists: false } },
+    [
+      {
+        $set: {
+          dutyDay: {
+            $dateToString: {
+              format: '%Y-%m-%d',
+              date: { $subtract: ['$createdAt', DUTY_DAY_OFFSET_MS] },
+              timezone: DUTY_TIMEZONE,
+            },
           },
         },
       },
-    },
-  ]);
+    ],
+    // Mongoose 9 refuses aggregation-pipeline updates unless they are declared.
+    { updatePipeline: true },
+  );
   return result.modifiedCount;
 }
 
