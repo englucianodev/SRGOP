@@ -21,5 +21,6 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$WORK":/app -w /app \
   -e VITE_CARTO_API_KEY="$CARTO" \
   node:22-bookworm-slim sh -c "npm ci --no-audit --no-fund && npm run build"
 
-rm -rf www && mkdir -p www && cp -R "$WORK"/dist/. www/
+# Esvazia www sem apagar a pasta: o Caddy a monta no início e continuaria lendo a pasta antiga.
+mkdir -p www && find www -mindepth 1 -delete && cp -R "$WORK"/dist/. www/
 echo "Frontend pronto em deploy/www para https://$DOMAIN"
