@@ -128,6 +128,22 @@ describe('Operation page', () => {
     await waitFor(() => expect(localStorage.getItem('srgop-operacao-aba')).toBe('ocorrencias'));
   });
 
+  it('starts the Ocorrências map on the current year and returns to it when filters are cleared', async () => {
+    const { api } = await import('../services/api');
+    const year = new Date().getFullYear();
+    const yearQuery = (p) => p.includes(`from=${year}-01-01`) && p.includes(`to=${year}-12-31`);
+    renderAt();
+    await userEvent.click(await screen.findByRole('tab', { name: 'Ocorrências' }));
+    await screen.findByText('2 pontos no mapa');
+    const mapCalls = () => api.get.mock.calls.map(([p]) => p).filter((p) => p.startsWith('/occurrences/map'));
+    expect(mapCalls().every(yearQuery)).toBe(true);
+    expect(screen.getByLabelText('Data inicial')).toHaveValue(`${year}-01-01`);
+    await userEvent.clear(screen.getByLabelText('Data inicial'));
+    await userEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }));
+    expect(screen.getByLabelText('Data inicial')).toHaveValue(`${year}-01-01`);
+    expect(screen.getByLabelText('Data final')).toHaveValue(`${year}-12-31`);
+  });
+
   it('opens the operation map focused on the crew from "Ver localização"', async () => {
     localStorage.setItem('srgop-operacao-aba', 'efetivo');
     renderAt('/operacao?crew=6a1b2c3d4e5f60718293a4b5');

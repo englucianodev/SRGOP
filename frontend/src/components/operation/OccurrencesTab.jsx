@@ -12,6 +12,12 @@ const EMPTY = { items: [], total: 0, withoutCoordinates: 0 };
 const PRIORITIES = ['Alta', 'Média', 'Baixa'];
 const QUERY_DELAY_MS = 250;
 
+/** The map opens on the current year; other periods are chosen in the date filters. */
+export function currentYearFilters(today = new Date()) {
+  const year = today.getFullYear();
+  return { from: `${year}-01-01`, to: `${year}-12-31` };
+}
+
 /** Occurrences matching the filters, refreshed when the operation changes (app.revision). */
 function useOccurrencePoints(filters, revision) {
   const [result, setResult] = useState(EMPTY);
@@ -26,7 +32,7 @@ function useOccurrencePoints(filters, revision) {
       () =>
         api
           .get(`/occurrences/map?${query}`, { quiet: true })
-          .then((r) => current && setResult(r.data))
+          .then((r) => current && setResult({ ...r.data, query }))
           .catch(
             (e) =>
               current &&
@@ -45,7 +51,7 @@ function useOccurrencePoints(filters, revision) {
 
 export default function OccurrencesTab({ crews = [], cities = [] }) {
   const app = useApp();
-  const [filters, setFilters] = useState({});
+  const [filters, setFilters] = useState(currentYearFilters);
   const [crimeSearch, setCrimeSearch] = useState('');
   const { result, loading, error } = useOccurrencePoints(filters, app.revision);
   const set = (key, value) => setFilters((f) => ({ ...f, [key]: value }));
@@ -54,7 +60,7 @@ export default function OccurrencesTab({ crews = [], cities = [] }) {
   const shownCities = cities.filter((c) => !filters.city || c._id === filters.city);
   return (
     <section className="sr-operation">
-      <OccurrenceMap occurrences={result.items} cities={shownCities} />
+      <OccurrenceMap occurrences={result.items} cities={shownCities} frameKey={result.query} />
       <aside className="sr-side">
         <div className="kpis">
           <Kpi value={result.total} label="filtradas" />
@@ -110,7 +116,7 @@ export default function OccurrencesTab({ crews = [], cities = [] }) {
           <Button
             variant="ghost"
             onClick={() => {
-              setFilters({});
+              setFilters(currentYearFilters());
               setCrimeSearch('');
             }}
           >
